@@ -31,18 +31,45 @@ jobs:
       - uses: actions/checkout@v6
       - run: semgrep scan --config p/security-audit --severity=WARNING --severity=ERROR --error
 
-  sca:
-    name: Trivy SCA
+  hard-gate:
+    name: Hard Gate (CRITICAL, HIGH)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - name: Load security policy
+        id: policy
+        run: |
+          echo "severity=$(yq '.policy.hard_gate.severity | join(",")' security-policy.yaml)" >> "$GITHUB_OUTPUT"
+          yq '{"vulnerabilities": [.policy.ignore[] | {"id": .cve_id, "expired_at": .expires, "statement": .reason}]}' security-policy.yaml > .trivyignore.yaml
       - uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
           scanners: vuln
-          severity: CRITICAL,HIGH
+          severity: ${{ steps.policy.outputs.severity }}
+          trivyignores: .trivyignore.yaml
           exit-code: "1"
+
+  soft-gate:
+    name: Soft Gate (MEDIUM, LOW)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Load security policy
+        id: policy
+        run: echo "severity=$(yq '.policy.soft_gate.severity | join(",")' security-policy.yaml)" >> "$GITHUB_OUTPUT"
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: ${{ steps.policy.outputs.severity }}
+          exit-code: "0"
+          output: trivy-soft-report.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: trivy-soft-report
+          path: trivy-soft-report.txt
 
   iac-scan:
     name: Checkov IaC
@@ -54,3 +81,25 @@ jobs:
           directory: terraform/
           framework: terraform
           soft_fail: false
+
+  build:
+    name: Build
+    needs: [secret-scan, sast, hard-gate, iac-scan]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - run: npm ci
+      - run: node --check app.js
+
+  dast-scan:
+    name: OWASP ZAP Baseline
+    needs: build            # runs only after the build job succeeds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: zaproxy/action-baseline@v0.15.0
+        with:
+          target: https://example.com
+          allow_issue_writing: false
