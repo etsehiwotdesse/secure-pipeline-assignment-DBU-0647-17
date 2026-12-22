@@ -1,0 +1,11 @@
+policy:
+  hard_gate:
+    action: fail            # blocks the merge
+    severity: [CRITICAL, HIGH]
+  soft_gate:
+    action: warn            # report only
+    severity: [MEDIUM, LOW]
+  ignore:
+    - cve_id: CVE-2023-44487
+      expires: 2027-01-21   # 30 days from 2026-12-22
+      reason: "Example exception: HTTP/2 denial of service; this app does not serve HTTP/2"
