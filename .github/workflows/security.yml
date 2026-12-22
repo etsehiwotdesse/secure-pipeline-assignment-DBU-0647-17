@@ -2,12 +2,7 @@ name: Security Pipeline
 
 on:
   pull_request:
-    branches:
-      - main
-
-  push:
-    branches:
-      - part2-scans
+    branches: [main]
 
 permissions:
   contents: read
@@ -17,29 +12,45 @@ jobs:
   secret-scan:
     name: Gitleaks
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-
-      - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v3
+      - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: "false"
 
-  checkov:
-    name: Checkov Terraform Scan
+  sast:
+    name: Semgrep SAST
     runs-on: ubuntu-latest
-
+    container:
+      # returntocorp/semgrep-action@v1 is deprecated, so the maintained CLI is used
+      image: semgrep/semgrep
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+      - run: semgrep scan --config p/security-audit --severity=WARNING --severity=ERROR --error
 
-      - name: Run Checkov
-        uses: bridgecrewio/checkov-action@v12
+  sca:
+    name: Trivy SCA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+
+  iac-scan:
+    name: Checkov IaC
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: bridgecrewio/checkov-action@v12
         with:
           directory: terraform/
+          framework: terraform
           soft_fail: false
